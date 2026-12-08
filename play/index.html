@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Play this Purrxel puzzle</title>
+<meta name="description" content="A friend turned their pet into a pixel puzzle. Can you beat their score?">
+<meta property="og:title" content="Can you beat my Purrxel puzzle?">
+<meta property="og:description" content="A friend turned their pet into a pixel puzzle. Tap to play it in Purrxel.">
+<meta name="theme-color" content="#ECE6FD">
+<style>
+  :root { --bg:#ECE6FD; --card:#fff; --ink:#2A2140; --mut:#655D82; --acc:#FF8A65; --acc2:#7B6CF0; --onacc:#2A1206; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--ink);
+         font-family: ui-rounded, -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", Roboto, sans-serif;
+         display:flex; align-items:center; justify-content:center; padding:24px 18px; }
+  .card { width:100%; max-width:420px; background:var(--card); border-radius:28px; padding:26px 22px 22px;
+          box-shadow:0 18px 50px rgba(24,14,48,.14); text-align:center; }
+  .brand { font-weight:900; font-size:26px; letter-spacing:-.5px; margin:0 0 14px; }
+  .brand span { color:var(--acc2); }
+  canvas { width:240px; height:240px; border-radius:22px; background:#F2EEFE; display:block; margin:0 auto 16px; }
+  h1 { font-size:24px; margin:0 0 6px; line-height:1.2; }
+  p { color:var(--mut); font-size:16px; margin:0 0 18px; line-height:1.4; }
+  .btn { display:block; width:100%; padding:16px; border-radius:16px; font-weight:800; font-size:18px;
+         text-decoration:none; margin-top:10px; border:0; cursor:pointer; }
+  .primary { background:var(--acc); color:var(--onacc); }
+  .secondary { background:#F2EEFE; color:var(--ink); }
+  .soon { opacity:.6; pointer-events:none; }
+  .note { font-size:13px; color:var(--mut); margin:16px 0 0; }
+  .hint { display:none; font-size:14px; color:var(--acc2); font-weight:700; margin:14px 0 0; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="brand">Purr<span>xel</span></div>
+  <canvas id="art" width="480" height="480" aria-label="Pixel puzzle preview"></canvas>
+  <h1 id="title">A friend's Purrxel puzzle</h1>
+  <p id="sub">Turn pets into pixel puzzles, then clear every pixel to reveal them.</p>
+  <a id="open" class="btn primary" href="#">Open in Purrxel</a>
+  <a id="store" class="btn secondary" href="#">Get Purrxel on the App Store</a>
+  <div id="hint" class="hint">Don't have Purrxel yet? Get it above, then tap this link again.</div>
+  <div class="note">This link holds only the puzzle's colors. No photos.</div>
+</main>
+<script>
+// ---- Settings: paste your App Store link here once the app is live ----
+const APP_STORE_URL = "";   // e.g. "https://apps.apple.com/app/id1234567890"
+const APP_SCHEME = "purrxel://play?data=";
+
+function readCode() {
+  const q = new URLSearchParams(location.search).get("data");
+  if (q) return q;
+  const h = new URLSearchParams(location.hash.replace(/^#/, "")).get("data");
+  return h || "";
+}
+
+function bytesFromBase64url(s) {
+  s = s.replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+// Same format as the app (version 1). Returns null for anything broken.
+function decode(code) {
+  try {
+    if (!code || code.length > 6000 || !/^[A-Za-z0-9_-]+$/.test(code)) return null;
+    const b = bytesFromBase64url(code);
+    let p = 0;
+    const next = () => (p < b.length ? b[p++] : null);
+    const v = next(); if (v !== 1) return null;
+    const di = next(), n = next(), k = next(), spots = next(), cap = next(), moves = next(), sends = next(), spare = next();
+    if (spare === null || n < 4 || n > 32 || k < 1 || k > 15) return null;
+    const pal = [];
+    for (let i = 0; i < k; i++) { const r = next(), g = next(), bl = next(); if (bl === null) return null; pal.push([r, g, bl]); }
+    const hi = next(), lo = next(); if (lo === null) return null;
+    const cats = (hi << 8) | lo; if (cats < 1 || cats > 600) return null;
+    p += cats * 2; if (p > b.length) return null;
+    const grid = [];
+    for (let i = 0; i < Math.ceil(n * n / 2); i++) {
+      const x = next(); if (x === null) return null;
+      grid.push(x >> 4); if (grid.length < n * n) grid.push(x & 15);
+    }
+    if (grid.some(c => c >= k)) return null;
+    let name = "";
+    const len = next();
+    if (len && len <= 60 && p + len <= b.length) name = new TextDecoder().decode(b.slice(p, p + len)).trim().slice(0, 16);
+    return { n, pal, grid, name, spare, sends, diff: ["Easy", "Normal", "Hard"][di] || "Normal" };
+  } catch (e) { return null; }
+}
+
+function drawPuzzle(pz) {
+  const c = document.getElementById("art"), ctx = c.getContext("2d");
+  const W = c.width, cell = W / pz.n, gap = Math.max(1, cell * 0.06), r = cell * 0.22;
+  ctx.fillStyle = "#FFFFFF"; ctx.fillRect(0, 0, W, W);
+  for (let i = 0; i < pz.n * pz.n; i++) {
+    const [R, G, B] = pz.pal[pz.grid[i]];
+    const x = (i % pz.n) * cell + gap, y = Math.floor(i / pz.n) * cell + gap, s = cell - 2 * gap;
+    ctx.fillStyle = `rgb(${R},${G},${B})`;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, s, s, r); else ctx.rect(x, y, s, s);
+    ctx.fill();
+  }
+}
+
+function drawPaw() {
+  const c = document.getElementById("art"), ctx = c.getContext("2d");
+  ctx.fillStyle = "#F2EEFE"; ctx.fillRect(0, 0, 480, 480);
+  ctx.fillStyle = "#FF8A65";
+  const ell = (x, y, rx, ry) => { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); };
+  ell(240, 300, 110, 90); ell(110, 190, 46, 58); ell(190, 120, 48, 62); ell(290, 120, 48, 62); ell(370, 190, 46, 58);
+}
+
+const code = readCode();
+const pz = decode(code);
+const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const appLink = APP_SCHEME + encodeURIComponent(code);
+const openBtn = document.getElementById("open");
+const storeBtn = document.getElementById("store");
+
+if (APP_STORE_URL) {
+  storeBtn.href = APP_STORE_URL;
+} else {
+  storeBtn.textContent = "Coming soon to the App Store";
+  storeBtn.classList.add("soon");
+}
+
+if (pz) {
+  drawPuzzle(pz);
+  const who = pz.name ? pz.name + "'s" : "A friend's";
+  document.getElementById("title").textContent = who + " puzzle";
+  const s = pz.spare === 1 ? "1 send" : pz.spare + " sends";
+  document.getElementById("sub").textContent =
+    "Your friend cleared it with " + s + " to spare (" + pz.diff + "). Can you beat that?";
+  openBtn.href = appLink;
+  if (isApple) {
+    // Try to open the app right away; the buttons stay as a fallback.
+    setTimeout(() => { location.href = appLink; }, 350);
+    setTimeout(() => { if (!document.hidden) document.getElementById("hint").style.display = "block"; }, 2200);
+  } else {
+    document.getElementById("sub").textContent += " Open this link on your iPhone to play.";
+  }
+} else {
+  drawPaw();
+  openBtn.style.display = "none";
+  if (code) document.getElementById("sub").textContent = "This puzzle link looks broken. Ask your friend to share it again.";
+}
+</script>
+</body>
+</html>
